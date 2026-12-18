@@ -8,6 +8,22 @@ from refresh_board import build_fleet, update_board  # noqa: E402
 
 
 class RefreshBoardTests(unittest.TestCase):
+    def test_all_service_pages_exclude_completed_work(self):
+        from unittest.mock import patch, call
+        from refresh_board import fetch_services
+        def row(status):
+            return dict(asset_name=self.asset["name"], status=status, title=status,
+                        schedule={"date": self.now.isoformat()})
+        pages = [([row("Completed"), row("Overdue")], 3), ([row("Due Soon")], 3)]
+        with patch("refresh_board.fetch_page", side_effect=pages) as fetch:
+            services = fetch_services("test")
+        self.assertEqual(fetch.call_args_list, [call("/services?limit=1000", "test"),
+                                                call("/services?limit=1000&page=2", "test")])
+        vehicle = build_fleet([self.asset], services, self.now)[0]
+        self.assertEqual(vehicle["overdueServices"], ["Overdue"])
+        self.assertEqual(vehicle["dueSoonServices"], ["Due Soon"])
+        self.assertNotIn("Completed", [s["title"] for s in vehicle["scheduledThisWeek"]])
+
     def setUp(self):
         self.now = datetime(2026, 9, 16, 18, 0, tzinfo=timezone.utc)
         self.asset = {

@@ -23,6 +23,20 @@ BOARD_PATH = Path(__file__).resolve().parents[1] / "index.html"
 
 
 def fetch_collection(path: str, api_key: str) -> list[dict]:
+    rows = []
+    page = 1
+    while True:
+        url = path if page == 1 else f"{path}&page={page}"
+        data, total = fetch_page(url, api_key)
+        rows.extend(data)
+        if total is None or len(rows) >= total:
+            return rows
+        if not data:
+            raise RuntimeError("Incomplete Whip Around collection")
+        page += 1
+
+
+def fetch_page(path: str, api_key: str):
     request = Request(
         f"{API_BASE}{path}",
         headers={"x-api-key": api_key, "Accept": "application/json"},
@@ -40,7 +54,12 @@ def fetch_collection(path: str, api_key: str) -> list[dict]:
     data = payload.get("data")
     if not isinstance(data, list):
         raise RuntimeError(f"Whip Around response for {path} did not contain a data array")
-    return data
+    return data, (payload.get("pagination") or {}).get("total_count")
+
+
+def fetch_services(api_key: str) -> list[dict]:
+    # Whip Around's pending filter omits Overdue and Due Soon.
+    return fetch_collection("/services?limit=1000", api_key)
 
 
 def parse_date(value: object) -> datetime | None:
@@ -70,6 +89,8 @@ def normalize_number(value: object, default: float = 0) -> int | float:
 def build_fleet(assets: list[dict], services: list[dict], now: datetime) -> list[dict]:
     by_asset: dict[str, list[dict]] = {}
     for service in services:
+        if service.get("completed") or str(service.get("status")).strip().casefold() == "completed":
+            continue
         asset_name = service.get("asset_name")
         if isinstance(asset_name, str):
             by_asset.setdefault(asset_name, []).append(service)
@@ -188,7 +209,7 @@ def main() -> int:
 
     now = datetime.now(timezone.utc)
     assets = fetch_collection("/assets?limit=1000&include[]=team&include[]=last_service", api_key)
-    services = fetch_collection("/services?status=pending&limit=1000", api_key)
+    services = fetch_services(api_key)
     fleet = build_fleet(assets, services, now)
     if not fleet:
         raise RuntimeError(f"No assets found for team {TEAM_NAME!r}; refusing to overwrite the board")
